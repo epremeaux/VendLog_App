@@ -2,7 +2,7 @@
 
 const PAGE = 500;
 const S = { tags: new Set(), terms: [], current: null };
-const P = { path: null, total: 0, offset: 0, matches: [], mi: -1, query: "" };
+const P = { path: null, total: 0, offset: 0, matches: [], mi: -1, query: "", selection: 0 };
 
 const $ = id => document.getElementById(id);
 
@@ -32,11 +32,15 @@ async function runSearch() {
 
 function renderResults(res) {
   const box = $("results");
+  const focusedPath = document.activeElement.closest(".result")?.dataset.path;
   box.replaceChildren();
   $("summary").textContent = `Showing ${res.files.length} out of ${res.total} files`
     + (res.truncated ? " (showing the first results only; narrow your search)" : "");
   res.files.forEach(f => {
     const card = el("div", undefined, "result");
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.setAttribute("aria-pressed", String(P.path === f.path));
     if (P.path === f.path) card.classList.add("sel");
     card.dataset.path = f.path;
     card.appendChild(el("div", f.path, "r-name"));
@@ -53,9 +57,32 @@ function renderResults(res) {
       line.appendChild(highlight(h.text, S.terms));
       card.appendChild(line);
     });
-    card.onclick = () => openFile(f, f.hits && f.hits.length ? f.hits[0].line : null);
+    card.onclick = () => {
+      card.focus({ preventScroll: true });
+      const request = openFile(f, f.hits && f.hits.length ? f.hits[0].line : null);
+      const selection = P.selection;
+      request.catch(e => { if (P.selection === selection) fail(e); });
+    };
+    card.onkeydown = e => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        card.click();
+      } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = e.key === "ArrowUp" ? card.previousElementSibling : card.nextElementSibling;
+        if (next) {
+          next.click();
+          next.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      }
+    };
     box.appendChild(card);
   });
+  if (focusedPath) {
+    const focused = [...box.children].find(card => card.dataset.path === focusedPath);
+    if (focused) focused.focus({ preventScroll: true });
+  }
 }
 
 // Wrap case-insensitive occurrences of any term in <mark>; text is always inserted as text nodes.
@@ -116,20 +143,7 @@ async function loadOptions() {
   });
   fill("machine-options", [...seen.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())));
 
-  // Folder pulldown: top-level folders under logs/, plus files that sit directly in logs/.
-  const folders = new Map();
-  let hasRoot = false;
-  files.files.forEach(f => {
-    if (f.path.includes("/")) { const n = f.path.split("/")[0]; if (!folders.has(n.toLowerCase())) folders.set(n.toLowerCase(), n); }
-    else hasRoot = true;
-  });
-  const sel = $("f-folder"), keep = sel.value;
-  sel.replaceChildren();
-  const add = (value, label) => { const o = el("option", label); o.value = value; sel.appendChild(o); };
-  add("", "All folders");
-  if (hasRoot) add(".", "(logs root)");
-  [...folders.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase())).forEach(n => add(n, n));
-  sel.value = [...sel.options].some(o => o.value === keep) ? keep : "";
+  fillFolderFilter($("f-folder"), files.files);
 }
 
 function autosizeDesc() {
@@ -150,6 +164,32 @@ function showMeta(f) {
   $("pv-tags").replaceChildren(pvPicker.node);
   $("pv-save-msg").textContent = "";
 }
+
+$("pv-delete").onclick = async () => {
+  const path = P.path;
+  if (!path || !confirmDelete(path)) return;
+  const b = $("pv-delete");
+  b.disabled = true;
+  try {
+    await api(fileUrl(path), { method: "DELETE" });
+    if (P.path === path) {
+      P.path = null;
+      P.selection++;
+      const player = $("pv-video-player");
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+      $("pv-pdf-frame").removeAttribute("src");
+      $("pv-markdown-frame").removeAttribute("src");
+      $("pv-img").removeAttribute("src");
+      $("preview").hidden = true;
+      $("preview-empty").hidden = false;
+    }
+    await Promise.all([loadOptions(), loadTagFilters(), runSearch()]);
+    if (typeof updateBanners === "function") updateBanners();
+  } catch (e) { fail(e); }
+  finally { b.disabled = false; }
+};
 
 $("pv-save").onclick = async () => {
   if (!P.path) return;
@@ -194,10 +234,15 @@ $("pv-save").onclick = async () => {
 // ---- preview ------------------------------------------------------------------
 async function openFile(f, line) {
   P.path = f.path;
+  const selection = ++P.selection;
   P.matches = []; P.mi = -1;
   const q = S.terms.length && $("content").checked ? S.terms[0] : "";
   P.query = q;
-  document.querySelectorAll(".result").forEach(c => c.classList.toggle("sel", c.dataset.path === f.path));
+  document.querySelectorAll(".result").forEach(c => {
+    const selected = c.dataset.path === f.path;
+    c.classList.toggle("sel", selected);
+    c.setAttribute("aria-pressed", String(selected));
+  });
   $("preview-empty").hidden = true;
   $("preview").hidden = false;
   $("pv-name").textContent = f.path;
@@ -258,13 +303,21 @@ async function openFile(f, line) {
   }
   $("pv-find").value = q;
   $("pv-matches").textContent = "";
+  $("pv-lines").replaceChildren();
+  $("pv-info").textContent = "Loading\u2026";
+  $("pv-range").textContent = "";
+  $("pv-pgprev").disabled = true;
+  $("pv-pgnext").disabled = true;
+  P.total = 0; P.offset = 0;
   await loadWindow(line ? Math.floor((line - 1) / PAGE) * PAGE : 0, line);
-  if (q) await runFind(q, false);
+  if (q && P.selection === selection) await runFind(q, false);
 }
 
 async function loadWindow(offset, markLine) {
+  const selection = P.selection;
   const url = `/api/preview?path=${encodeURIComponent(P.path)}&offset=${offset}&limit=${PAGE}`;
   const d = await api(url);
+  if (P.selection !== selection) return;
   P.total = d.total; P.offset = d.offset;
   $("pv-info").textContent = `${d.total.toLocaleString()} lines \u2022 ${d.encoding}`;
   $("pv-range").textContent = d.total
@@ -305,9 +358,11 @@ async function loadWindow(offset, markLine) {
 }
 
 async function runFind(q, jump = true) {
+  const selection = P.selection;
   P.query = q.trim();
   if (!P.query) { P.matches = []; P.mi = -1; $("pv-matches").textContent = ""; return loadWindow(P.offset); }
   const d = await api(`/api/preview/find?path=${encodeURIComponent(P.path)}&q=${encodeURIComponent(P.query)}`);
+  if (P.selection !== selection) return;
   P.matches = d.matches;
   P.mi = d.matches.length ? 0 : -1;
   $("pv-matches").textContent = d.matches.length
@@ -329,6 +384,15 @@ async function gotoLine(line) {
 }
 
 // ---- wiring --------------------------------------------------------------------
+$("preview-pane").addEventListener("click", e => {
+  if (!P.path || e.target.closest("input, textarea, select, button, a, summary, video, iframe, [contenteditable]:not([contenteditable='false'])")) return;
+  const box = !$("pv-text").hidden ? $("pv-lines") :
+    !$("pv-image").hidden ? $("pv-image").querySelector(".image-scroll") :
+    !$("pv-pdf").hidden ? $("pv-pdf-frame") :
+    !$("pv-markdown").hidden ? $("pv-markdown-frame") : null;
+  if (box) box.focus({ preventScroll: true });
+});
+
 $("search-form").onsubmit = e => { e.preventDefault(); runSearch().catch(fail); };
 document.querySelectorAll("input[name=mode]").forEach(r => r.onchange = () => runSearch().catch(fail));
 $("content").onchange = () => runSearch().catch(fail);
@@ -359,6 +423,7 @@ $("pv-video-player").onerror = () => { if (P.kind === "video") $("pv-video-error
 $("pv-markdown-rendered").onclick = () => {
   $("pv-text").hidden = true;
   $("pv-markdown-frame").hidden = false;
+  $("pv-markdown-frame").focus({ preventScroll: true });
 };
 $("pv-markdown-source").onclick = () => {
   $("pv-text").hidden = false;

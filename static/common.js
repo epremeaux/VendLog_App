@@ -31,6 +31,32 @@ function fmtSize(n) {
   return (n / 1048576).toFixed(1) + " MB";
 }
 
+function confirmDelete(path) {
+  return confirm(`Delete "${path}" and its metadata?\n\nThe file is removed from disk. It can be recovered only from Git history if it was already committed.`);
+}
+
+function topFolder(path) {
+  return path.includes("/") ? path.split("/")[0] : ".";
+}
+
+function fillFolderFilter(select, files) {
+  const keep = select.value, folders = new Map();
+  let hasRoot = false;
+  files.forEach(f => {
+    const name = topFolder(f.path);
+    if (name === ".") hasRoot = true;
+    else if (!folders.has(name.toLowerCase())) folders.set(name.toLowerCase(), name);
+  });
+  select.replaceChildren();
+  const add = (value, label) => { const option = el("option", label); option.value = value; select.appendChild(option); };
+  add("", "All folders");
+  if (hasRoot) add(".", "(logs root)");
+  [...folders.values()].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
+    .forEach(name => add(name, name));
+  const match = [...select.options].find(option => option.value.toLowerCase() === keep.toLowerCase());
+  select.value = match ? match.value : "";
+}
+
 function tagSpans(tags) {
   const frag = document.createDocumentFragment();
   tags.forEach(t => frag.appendChild(el("span", t, "tag")));

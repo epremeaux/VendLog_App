@@ -1,7 +1,7 @@
 "use strict";
 
 const state = { files: [], current: null, tags: [], selected: new Set(), sessionStart: "" };
-const F = { text: "", tags: new Set(), session: false, kind: "upload", ...defaultRange() };
+const F = { text: "", tags: new Set(), folder: "", session: false, kind: "upload", ...defaultRange() };
 
 // ---- filtering -------------------------------------------------------------
 
@@ -14,6 +14,7 @@ function uploadDay(f) {
 function recordedDay(f) { return (f.datetime || "").slice(0, 10); }
 
 function matchesFilters(f) {
+  if (F.folder && topFolder(f.path).toLowerCase() !== F.folder.toLowerCase()) return false;
   if (F.session && !(f.uploaded && f.uploaded >= state.sessionStart)) return false;
   if (F.text) {
     const hay = [f.path, f.machine, f.maker, f.description, ...f.tags].join("\n").toLowerCase();
@@ -31,7 +32,6 @@ function matchesFilters(f) {
 }
 
 const visibleFiles = () => state.files.filter(matchesFilters);
-const filtersActive = () => !!(F.text || F.tags.size || F.session || F.from || F.to);
 
 function applyFilters() {
   const shown = new Set(visibleFiles().map(f => f.path));
@@ -61,13 +61,14 @@ function renderFilterTags() {
   const $ = id => document.getElementById(id);
   $("f-from").value = F.from; $("f-to").value = F.to;
   $("f-text").oninput = e => { F.text = e.target.value.trim(); applyFilters(); };
+  $("f-folder").onchange = e => { F.folder = e.target.value; applyFilters(); };
   $("f-session").onchange = e => { F.session = e.target.checked; applyFilters(); };
   $("f-from").onchange = e => { F.from = e.target.value; applyFilters(); };
   $("f-to").onchange = e => { F.to = e.target.value; applyFilters(); };
   document.querySelectorAll("input[name=f-datekind]").forEach(r => r.onchange = () => { F.kind = r.value; applyFilters(); });
   $("f-clear").onclick = () => {
-    F.text = ""; F.tags.clear(); F.session = false; F.from = F.to = ""; F.kind = "upload";
-    $("f-text").value = ""; $("f-session").checked = false; $("f-from").value = ""; $("f-to").value = "";
+    F.text = ""; F.tags.clear(); F.folder = ""; F.session = false; F.from = F.to = ""; F.kind = "upload";
+    $("f-text").value = ""; $("f-folder").value = ""; $("f-session").checked = false; $("f-from").value = ""; $("f-to").value = "";
     document.querySelector("input[name=f-datekind][value=upload]").checked = true;
     renderFilterTags();
     applyFilters();
@@ -115,7 +116,10 @@ async function loadFiles() {
   const present = new Set(state.files.map(f => f.path));
   state.selected = new Set([...state.selected].filter(p => present.has(p)));
   if (state.current) state.current = state.files.find(f => f.path === state.current.path) || null;
-  renderList();
+  const folder = document.getElementById("f-folder");
+  fillFolderFilter(folder, state.files);
+  F.folder = folder.value;
+  applyFilters();
   renderDetail();
   renderExisting();
 }
@@ -153,6 +157,40 @@ function select(f) {
   state.current = f;
   renderList();
   renderDetail();
+}
+
+function renderSmallPreview(f, box) {
+  const url = endpoint => `/api/${endpoint}?path=${encodeURIComponent(f.path)}`;
+  if (f.kind === "image") {
+    const img = el("img");
+    img.alt = f.name;
+    img.onerror = () => { box.replaceChildren(el("p", "This image could not be displayed.", "error")); };
+    img.src = url("image");
+    box.appendChild(img);
+  } else if (f.kind === "pdf" || f.kind === "markdown") {
+    const frame = el("iframe");
+    frame.title = f.kind === "pdf" ? "PDF preview" : "Formatted Markdown preview";
+    if (f.kind === "markdown") frame.setAttribute("sandbox", "");
+    frame.src = url(f.kind);
+    box.appendChild(frame);
+  } else if (f.kind === "video") {
+    const video = el("video");
+    video.controls = true;
+    video.preload = "metadata";
+    video.onerror = () => { box.appendChild(el("p", "This video could not be played by your browser.", "error")); };
+    video.src = url("video");
+    box.appendChild(video);
+  } else {
+    box.textContent = "Loading preview\u2026";
+    api(url("preview") + "&offset=0&limit=100").then(d => {
+      const text = el("pre");
+      text.textContent = d.lines.join("\n") || (d.total ? "" : "Empty file");
+      box.replaceChildren(text);
+      if (d.total > d.lines.length) box.appendChild(el("p", "Showing the first 100 lines. Open in viewer to see more.", "muted"));
+    }).catch(e => {
+      box.replaceChildren(el("p", "Could not load preview: " + e.message, "error"));
+    });
+  }
 }
 
 // ---- detail / editing ----------------------------------------------------
@@ -212,7 +250,7 @@ function renderDetail() {
       } catch (e) { fail(e); }
     }, "primary"),
     button("Delete file", async () => {
-      if (!confirm(`Delete "${f.path}" and its metadata?\n\nThe file is removed from disk. It can be recovered only from Git history if it was already committed.`)) return;
+      if (!confirmDelete(f.path)) return;
       try {
         await api(fileUrl(f.path), { method: "DELETE" });
         state.selected.delete(f.path);
@@ -223,6 +261,10 @@ function renderDetail() {
     }, "danger"),
   );
   pane.appendChild(actions);
+  pane.appendChild(el("h3", "Preview"));
+  const preview = el("div", undefined, "small-preview");
+  pane.appendChild(preview);
+  renderSmallPreview(f, preview);
 }
 
 // ---- bulk tagging of selected files ------------------------------------------

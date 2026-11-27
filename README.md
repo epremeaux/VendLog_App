@@ -77,12 +77,13 @@ Push before closing VendLog so your colleague gets your work.
   Files larger than 50 MB (50,000,000 bytes) are listed and skipped; you can upload the remaining files.
 - **Machine** names also select the folder. Near-duplicates (e.g. `Coke Red` vs `coke_red`) are flagged.
 - **Machine maker**: Fuji Denki, Sanden, Panasonic, JVMA, UNKNOWN, or type a new one.
-- **Filter** the list with the block at the top: free text, tag buttons (a file must have all selected tags),
+- **Filter** the list with the block at the top: free text, machine folder, tag buttons (a file must have all selected tags),
   **This session** (only files uploaded since VendLog was started), and a date range that applies to either the
   upload date or the log's recorded date. The list scrolls on its own with a fixed header. Select-all and bulk
   actions only affect the files you can see. Files uploaded before upload times were recorded use their file date.
 - Select a file to edit its tags, machine, maker, date and description. Changing the
-  machine moves the file. Tick several files to bulk tag or bulk move them.
+  machine moves the file. The detail panel includes a small preview; use "Open in viewer" for the full view.
+  Tick several files to bulk tag or bulk move them.
 - **Tags** are a shared vocabulary with autocomplete. Rename or delete a tag globally from the tag manager.
 - Deleting asks for confirmation.
 
@@ -93,8 +94,11 @@ Push before closing VendLog so your colleague gets your work.
 - Narrow results with the **Folder** pulldown (the machine folders; "(logs root)" are files not yet assigned to a machine), **This session**, and a date range
   that applies to either the upload date or the log's recorded date.
 - Click a result to preview it. Text files are paged so large files are not loaded whole.
+  The viewer also offers a delete button with confirmation.
   Images (png, jpg, gif, webp, bmp, svg) are shown directly, with Fit to window, Actual size and open-in-new-tab.
   PDFs are shown in your browser's built-in PDF viewer (content search skips them).
+  Click a result and use Up/Down to select the previous or next file. Click the preview to use arrow
+  keys to scroll it; input fields and media controls keep their normal keyboard behavior.
   Markdown (`.md`) is formatted with a Source & find option; formatted previews are limited to 5 MB.
   Embedded resources are blocked in the formatted preview.
   Video files (mp4, m4v, webm, ogv, mov, mkv, avi, wmv, mpeg, mpg and 3gp) use the browser's player.
